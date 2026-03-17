@@ -69,6 +69,7 @@
 - 严格遵循架构
 - 不引入未讨论的功能
 - 保持模块边界
+- 模块验证、有依赖的 pip 包时，注意使用 venv 环境
 ```
 
 ---
@@ -145,5 +146,58 @@
 - 是否存在潜在 bug
 - 是否有性能风险
 ```
+
+---
+
+# Prompt：让 Claude Code 生成一个 Skill
+
+在开始之前：
+
+请先阅读并遵守：
+@AGENTS.md
+
+
+任务：
+
+为本项目创建一个新的 Claude Code skill。
+
+
+Skill 目标：
+
+<在这里填写 skill 的用途，例如：代码审查 / 机制分析 / 调用链分析 等>
+
+
+要求：
+
+1. 设计一个可复用的 skill prompt
+2. 该 prompt 应适用于 Claude Code
+3. 该 prompt 应该是结构化的，并且稳定可复用
+4. 避免依赖具体业务上下文
+5. 优先使用 @path 引用代码或文档
+
+
+生成的内容包括：
+
+1. Skill 名称
+2. Skill 使用场景
+3. Skill Prompt（可直接使用）
+4. 示例调用方式
+
+
+输出文件：
+
+.claude/skills/<skill_name>.md
+
+
+Skill Prompt 的结构应包含：
+
+- 阅读 AGENTS.md
+- 任务描述
+- 输入对象（例如 @src/...）
+- 分析或执行步骤
+- 输出格式
+
+
+生成的 skill 文件应该是完整的 Markdown 文档，可以直接被 Claude Code 使用。
 
 ---
