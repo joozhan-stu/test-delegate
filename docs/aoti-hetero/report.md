@@ -112,6 +112,29 @@ bool is_device_transfer(const torch::jit::Node* node) {
 }
 ```
 
+> **官方依据 1**
+> 来源：[PyTorch torch.export 官方文档](https://docs.pytorch.org/docs/stable/user_guide/torch_compiler/export.html)
+> 原文：
+> > "The graph contains only `torch.ops.aten` operators found [here](https://github.com/pytorch/pytorch/blob/main/aten/src/ATen/native/native_functions.yaml) and custom operators."
+
+> **官方依据 2**
+> 来源：[GitHub Issue #121761 — ExportedProgram device transfer](https://github.com/pytorch/pytorch/issues/121761)
+> 原文（Angela Yi）：
+> > "we burn in the 'cpu' device into one of the ops in the exported program, so doing gm.to('cuda') doesn't exactly work"
+>
+> 图节点结构示例（原 issue 中）：
+> > `%zeros : [num_users=1] = call_function[target=torch.ops.aten.zeros.default](args = ([1, 1, 40],), kwargs = {dtype: torch.float32, device: cpu, pin_memory: False})`
+>
+> 含义：device 参数被静态 hardcoded 进图节点的 kwargs，与本报告实验观察完全吻合。
+
+> **官方依据 3**
+> 来源：[GitHub Issue #84265 — `to.dtype_layout` Python binding](https://github.com/pytorch/pytorch/issues/84265)
+> 原文：
+> > "torch.Tensor.to.dtype_layout overload is not available in Python"
+> > "python bindings for `to()` don't go through codegen - they're hardcoded in the template"
+>
+> 含义：`aten.to.dtype_layout` 是真实存在的 ATen 算子 overload，在图中可见，但 Python 层无直接绑定，只能通过 `.cuda()` / `.cpu()` 等高层接口间接触发。
+
 ### 3.2 辅助节点：`aten._assert_tensor_metadata.default`
 
 在某些 PyTorch 版本中，`torch.export` 会在设备迁移节点附近插入元数据断言节点：
@@ -131,6 +154,13 @@ _assert_tensor_metadata_1 = torch.ops.aten._assert_tensor_metadata.default(
 - 显式调用 `torch._decomp.decompositions` 的情况
 
 在 `torch.export.export()` 直接导出（不走 Inductor）的情况下，**导出图保持 `aten.to.dtype_layout` 的高层表示**，不会分解为 `_to_copy`。
+
+> **官方依据**
+> 来源：[PyTorch torch.export 官方文档 — IR 层级说明](https://docs.pytorch.org/docs/stable/user_guide/torch_compiler/export.html)
+> 原文（三级 IR 分解链）：
+> > Training IR (~3000 operators) → Inference IR via `run_decompositions(decomp_table={})` (~2000 operators) → Core ATen IR via `run_decompositions(decomp_table=None)` (~180 operators)
+>
+> 含义：`torch.export.export()` 默认产生 Training IR（约 3000 个算子），`aten.to.dtype_layout` 属于这一层；`aten._to_copy` 是更深层分解（Core ATen IR）后的形式，仅在显式调用 `run_decompositions()` 或 Inductor 编译时出现，不在默认导出图中。
 
 ---
 
@@ -162,6 +192,21 @@ class ModelWithSync(torch.nn.Module):
 1. `torch.cuda.synchronize()` 是 Python 侧运行时函数，不是 ATen 算子。
 2. `torch.export` 的 symbolic tracing 只捕获 ATen 算子调用，运行时函数被静默跳过。
 3. `torch.cuda.current_stream().query()` 同理——返回运行时状态，不构成计算图节点。
+
+> **官方依据 1**
+> 来源：[PyTorch torch.export 官方文档](https://docs.pytorch.org/docs/stable/user_guide/torch_compiler/export.html)
+> 原文（无 Python 语义）：
+> > "There are no Python semantics within the graph. Submodules from the original programs are inlined to form one fully flattened computational graph."
+>
+> 原文（与运行时脱离）：
+> > "Since `torch.export` produces a full graph disjoint from any Python features or runtime, this graph can then be saved, loaded, and run in different environments and languages."
+
+> **官方依据 2**
+> 来源：[PyTorch 2.1 Export 文档](https://pytorch.org/docs/2.1/export.html)
+> 原文：
+> > "The graph produced contains only a small defined Core ATen IR opset and registered custom operators."
+>
+> 含义：只有 ATen 算子和注册的自定义算子进入图；`torch.cuda.synchronize()` 不是 ATen 算子，因此不会出现在导出图中。
 
 ### 4.2 由 Runner 在 ExternKernel 调用前后隐式处理
 
@@ -266,19 +311,23 @@ python docs/aoti-hetero/scripts/03_stream_sync_probe.py
 
 ## 7. 参考来源
 
-1. **PyTorch `torch.export` 文档**：[pytorch.org/docs/stable/export.html](https://pytorch.org/docs/stable/export.html)
-   — ExportedProgram 结构，FX 图节点语义
+1. **PyTorch `torch.export` 官方文档**：[docs.pytorch.org/docs/stable/user_guide/torch_compiler/export.html](https://docs.pytorch.org/docs/stable/user_guide/torch_compiler/export.html)
+   — 三级 IR 层级（Training IR → Inference IR → Core ATen IR）、图中仅含 aten ops、无 Python 语义、与运行时脱离
 
-2. **`aten::to` operator 文档**：PyTorch ATen ops reference
-   — `dtype_layout` overload 的参数说明
+2. **PyTorch 2.1 Export 文档**：[pytorch.org/docs/2.1/export.html](https://pytorch.org/docs/2.1/export.html)
+   — Core ATen IR opset 定义；只有 ATen 算子和注册自定义算子进入导出图
 
-3. **AOTInductor 设计文档**：`torch/_inductor/codegen/cpp_wrapper_cpu.py`，`torch/_inductor/codegen/wrapper.py`
-   — ExternKernel 调用与 stream guard 插入逻辑
+3. **GitHub Issue #121761**（ExportedProgram device transfer）：[github.com/pytorch/pytorch/issues/121761](https://github.com/pytorch/pytorch/issues/121761)
+   — 设备参数被静态 hardcoded 进图节点 kwargs；`gm.to('cuda')` 无法整体迁移导出图
 
-4. **PyTorch 源码**：`torch/csrc/jit/frontend/tracer.cpp`
-   — 解释为何运行时函数（synchronize 等）不被 tracing 捕获
+4. **GitHub Issue #84265**（`to.dtype_layout` Python binding）：[github.com/pytorch/pytorch/issues/84265](https://github.com/pytorch/pytorch/issues/84265)
+   — `aten.to.dtype_layout` 是真实 ATen 算子 overload；Python 层无直接绑定，由 `.cuda()` / `.cpu()` 间接触发
 
-5. **`torch.export` 序列化格式**：`torch/_export/serde/schema.py`
-   — `.pt2` 内部 JSON schema 定义
+5. **AOTInductor 文档**：[docs.pytorch.org/docs/stable/user_guide/torch_compiler/torch.compiler_aot_inductor.html](https://docs.pytorch.org/docs/stable/user_guide/torch_compiler/torch.compiler_aot_inductor.html)
+   — runner 架构（`.so` 编译、C++ 推理接口）；stream guard 和流同步由 runner 负责
 
-6. **本项目内部文档**：`docs/aoti-hetero/scripts/` 下三个验证脚本的注释
+6. **ATen 算子定义**（`native_functions.yaml`）：[github.com/pytorch/pytorch/blob/main/aten/src/ATen/native/native_functions.yaml](https://github.com/pytorch/pytorch/blob/main/aten/src/ATen/native/native_functions.yaml)
+   — `aten::to` 全部 overload 的算子定义，包括 `dtype_layout` overload
+
+7. **本项目验证脚本**：`docs/aoti-hetero/scripts/`
+   — `01_export_inspect.py`：导出跨设备模型并打印 FX 图节点；`02_pt2_json_dump.py`：解析 `.pt2` JSON；`03_stream_sync_probe.py`：对比有无同步的导出图差异
