@@ -63,6 +63,8 @@ torch-delegate/
 - Python 版本：`>= 3.10`（使用 `dict[str, Any]` 等内置泛型语法，不引入 `from __future__ import annotations`）
 - 依赖：仅依赖 `torch`，不引入额外第三方库
 - 测试：`pytest`，测试文件放置于 `tests/python/`
+- **严格报错原则**：对所有外部输入（`.epair` 文件内容、EP JSON 结构、字段类型）采用严格解析策略；遇到不认识的字段类型、缺失必要字段、类型不符，一律报 Error 级别的 `ValidationIssue`，不静默跳过、不猜测意图
+- **组件规模原则**：单个组件实现代码控制在 50 行以内时，优先聚合而非拆分；实现复杂度上升后再重构拆分
 
 ### converter 模块
 
@@ -82,6 +84,13 @@ torch-delegate/
 - `models/model.json` 是标准 EP JSON，唯一扩展是 node 对象上的可选 `ascend_ir` 字段
 - `ascend_ir` 字段内仅含 `op_type`（str）和 `attrs`（dict），不重复 EP JSON 中已有的 shape/dtype 信息
 - `manifest.json` 存储 `EpairManifest` 的 JSON 序列化结果
+
+### C++ 模块
+
+- 编码风格遵循 [Google C++ Style Guide](https://google.github.io/styleguide/cppguide.html)
+- 函数名、方法名使用大驼峰（UpperCamelCase），如 `Partition()`、`BuildGraph()`
+- 成员变量加 `_` 后缀，如 `archive_path_`
+- 类名使用大驼峰，如 `EpairPartitioner`、`GraphPartitioner`
 
 ### 不应做的事（避免过度工程）
 
