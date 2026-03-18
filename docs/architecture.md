@@ -154,16 +154,7 @@ model_compiled.epair（ZIP 结构）
 - 无 `ascend_ir` 字段的 node：C++ 侧保留为 CPU 节点，纳入 `CpuSegment`
 - 有 `ascend_ir` 字段的 node：C++ 侧划入 NPU 子图（`NpuSubgraph`），由 GE 编译执行
 
-### manifest.json 结构
-
-```json
-{
-  "version": 1,
-  "backend_name": "ascend_ge",
-  "total_nodes": 10,
-  "converted_nodes": 7
-}
-```
+`manifest.json` 包含 `version`、`backend_name`、`total_nodes`、`converted_nodes` 等字段，完整字段说明详见 [ADR-001](adr-001-ep-to-epair.md)。
 
 ---
 
@@ -207,60 +198,38 @@ IR 转换粒度为单个节点（node），而非子图。这带来：
 
 ---
 
-## 6. C++ 模块 libtorch 复用原则
+## 6. 依赖复用原则
 
-C++ 侧三个模块对 libtorch / CANN 的复用方案如下，集中说明以避免各模块重复引入不一致的依赖：
+本项目最大化复用 PyTorch 和 CANN 的已有能力，不自己造轮子。典型复用点：
 
-| 需求 | 复用方案 | 使用模块 |
-|------|---------|---------|
-| 读取 `.epair` ZIP | `caffe2::serialize::PyTorchStreamReader`（`EpairArchiveReader` 的底层） | 模块 2 |
-| 反序列化 EP JSON | **nlohmann/json** 解析 `model.json`（`torch::export` C++ 无公开反序列化接口） | 模块 2 |
-| CPU 节点代码生成 | 生成 `at::_ops::op_name::call(...)` 静态分发（与 AOTI `CppWrapperCpu` 一致） | 模块 3 |
-| H2D / D2H 传输代码生成 | 生成 `at::_ops::to_dtype_layout::call(...)`，ATen dispatch 经 Ascend 设备后端处理 | 模块 3 |
-| Tensor 内存管理 | `torch::Tensor` + `at::empty()` 等标准接口 | 模块 3、4 |
-| 流同步 | `aclrtSynchronizeStream(g_stream)`（CANN runtime 通用接口） | 模块 4 |
+- **序列化**：ZIP 读取复用 `caffe2::serialize::PyTorchStreamReader`，JSON 解析复用 nlohmann/json
+- **CPU 算子调用**：生成 `at::_ops::op_name::call(...)` 静态分发，对齐 AOTI `CppWrapperCpu` 模式
+- **设备同步**：复用 CANN runtime 的 `aclrtSynchronizeStream` 通用接口
+
+各模块的具体复用方案详见 [模块 2](module_2_partitioning.md)、[模块 3](module_3_backend.md)、[模块 4](module_4_hetero_codegen.md)。
 
 ---
 
-## 7. C++ 模块间依赖约束
+## 7. 阶段依赖概览
 
-```
-模块 2（EpairPartitioner）
-    → libtorch（caffe2 序列化）+ nlohmann/json
-    无 GE 依赖，可在无 CANN 环境下独立运行（用于格式验证）
+本项目按阶段划分依赖边界，体现「前端重、后端轻」的架构特征：
 
-模块 3（Backend）
-    ICpuUnitEmitter（CpuSegmentEmitter）：无额外依赖
-    GeAotEmitter：GE 编译模块（aclgrphBuildModel）+ ACL runtime
-    GeJitEmitter：GE Session（内含 GE 编译器和 GE 执行器）
+| 阶段 | 对外依赖 | 说明 |
+|------|---------|------|
+| IR 转换（Python 侧） | PyTorch、torchair 等 Python 软件栈 | 依赖最重，需完整 Python 环境 |
+| 编译（C++ 侧） | 图编译器（GE）、系统 C++ 编译器 | 需编译工具链，无需 Python |
+| 执行（部署侧） | ACL runtime | 依赖最轻，仅需 runtime 库 |
 
-模块 4（HeteroCodegen）
-    → libtorch（ATen 算子）+ CANN runtime（aclrtSynchronizeStream）
-    通过 IUnitEmitter 接口与模块 3 交互，不直接依赖 GE 编译模块
-```
-
-**独立部署**：ge_aot 路径下，输出 epair 的运行侧只需 ACL runtime，不需要 GE 编译模块。
+从 IR 转换到执行，依赖链逐阶段收窄。最终部署产物（`runner.so` + `.epair`）只需 ACL runtime 即可运行，无需 Python 环境或图编译器。各模块的具体依赖约束详见各模块文档。
 
 ---
 
-## 8. 典型端到端调用序列
+## 8. 用户接口概述
 
-```cpp
-// ── 编译侧 ──────────────────────────────────────────────
-// 步骤 1：切分
-auto graph = EpairPartitioner::partition("model.epair");
+本项目对用户暴露三个入口：
 
-// 步骤 2：Codegen + GE 编译 + 打包
-HeteroCodegen codegen(
-    CompileOptions{"ge_aot", "Ascend910B2", "allow_fp32_to_fp16"},
-    CodegenOptions{"/tmp/build", ""});
+- **Python 侧**：调用 `to_epair(ep, path)` 完成 IR 转换，得到携带 Ascend IR 标注的 `.epair` 文件
+- **C++ 编译侧**：调用 `EpairPartitioner::partition` 切图，再通过 `HeteroCodegen` 完成 codegen 和 GE 编译，得到可部署的 `.epair`
+- **C++ 部署侧**：调用 `load_runner(epair_path)` 加载 Runner，返回可直接调用的推理函数
 
-EpairArchiveWriter out_archive("model_compiled.epair");
-codegen.emit(graph, out_archive);          // 驱动各 Emitter；ge_aot 将 .om 写入 archive
-codegen.compile_and_package(out_archive);  // runner.cpp → runner.so，写入 archive
-
-// ── 部署侧 ──────────────────────────────────────────────
-// 步骤 3：加载并执行
-auto run = load_runner("model_compiled.epair");
-std::vector<at::Tensor> outputs = run(inputs);
-```
+完整的 C++ 调用示例及 API 说明详见 [模块 4 文档](module_4_hetero_codegen.md)。

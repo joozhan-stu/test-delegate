@@ -119,6 +119,17 @@ public:
 
 ---
 
+## 外部依赖
+
+| 依赖 | 用途 |
+|------|------|
+| `caffe2::serialize::PyTorchStreamReader`（libtorch） | ZIP 读取：`EpairArchiveReader` 底层，与 Python 侧 `PT2ArchiveReader` 共用同一实现 |
+| **nlohmann/json** | EP JSON 反序列化：`torch::export` C++ 无公开反序列化接口，使用 nlohmann/json 解析 `model.json` |
+
+本模块**无 GE / CANN 依赖**，可在无 NPU 环境下独立运行（如用于格式验证）。
+
+---
+
 ## 关键设计决策
 
 ### libtorch 复用
