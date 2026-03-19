@@ -121,15 +121,6 @@ torch-delegate/
 - CMake >= 3.18，支持 FetchContent（会自动下载 nlohmann/json 和 googletest）
 - 网络可访问 github.com（FetchContent 下载第三方依赖；如需代理，设置 `https_proxy`）
 
-### 生成测试固件
-
-```bash
-# 在激活 PyTorch 环境后运行
-python tests/cpp/gen_fixtures.py
-```
-
-生成 `tests/cpp/fixtures/all_npu.epair`、`mixed.epair`、`all_cpu.epair`。
-
 ### 构建
 
 ```bash
@@ -161,8 +152,7 @@ csrc/
     ├── graph_partitioner.h/.cc    ← ParsedGraph → PartitionedGraph + ValidationResult
     ├── epair_partitioner.h/.cc    ← 对外 API：EpairPartitioner::Partition()
 tests/cpp/
-    ├── gen_fixtures.py            ← 生成 .epair 测试固件
-    ├── fixtures/                  ← 生成的固件（git-ignored）
+    ├── gen_fixtures.py            ← 生成 .epair 测试固件（CMake 自动调用；支持 --output-dir）
     ├── test_epair_archive_reader.cc
     ├── test_epair_json_parser.cc
     └── test_graph_partitioner.cc

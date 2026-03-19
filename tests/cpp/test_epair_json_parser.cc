@@ -6,8 +6,9 @@
 #include "common/types.h"
 #include "partitioner/epair_json_parser.h"
 
+// FIXTURES_DIR is injected by CMake. This fallback is only reached outside CMake.
 #ifndef FIXTURES_DIR
-#define FIXTURES_DIR "tests/cpp/fixtures"
+#define FIXTURES_DIR "build/tests/cpp/fixtures"
 #endif
 
 static const std::string kAllNpuEpair  = std::string(FIXTURES_DIR) + "/all_npu.epair";

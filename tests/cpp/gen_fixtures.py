@@ -2,7 +2,7 @@
 """
 Generate .epair test fixtures for the C++ unit tests.
 
-Produces files in tests/cpp/fixtures/:
+Produces files in build/tests/cpp/fixtures/ (by default):
   all_npu.epair         — mm + abs, both nodes have ascend_ir (all NPU)
   mixed.epair           — mm (NPU) + relu (CPU), two segments
   all_cpu.epair         — relu + relu, no ascend_ir (all CPU)
@@ -14,8 +14,10 @@ Produces files in tests/cpp/fixtures/:
 
 Run from the repository root:
     python tests/cpp/gen_fixtures.py
+    python tests/cpp/gen_fixtures.py --output-dir /path/to/build/tests/cpp/fixtures
 """
 
+import argparse
 import dataclasses
 import json
 import os
@@ -28,7 +30,8 @@ import torch
 from torch.export.pt2_archive import PT2ArchiveWriter
 from torch_delegate import export_to_epair
 
-FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+FIXTURES_DIR = os.path.join(_REPO_ROOT, "build", "tests", "cpp", "fixtures")
 
 # ---------------------------------------------------------------------------
 # Minimal manifest written into every fixture so EpairArchiveReader can open
@@ -281,9 +284,10 @@ def gen_missing_op_type() -> None:
 # Main
 # ---------------------------------------------------------------------------
 
-def generate() -> None:
+def generate(output_dir: str = FIXTURES_DIR) -> None:
+    global FIXTURES_DIR
+    FIXTURES_DIR = output_dir
     os.makedirs(FIXTURES_DIR, exist_ok=True)
-
     gen_torch_export_fixtures()
     gen_empty_compute()
     gen_npu_cpu_npu()
@@ -291,9 +295,12 @@ def generate() -> None:
     gen_non_adjacent()
     gen_no_model_json()
     gen_missing_op_type()
-
     print("Done.")
 
 
 if __name__ == "__main__":
-    generate()
+    parser = argparse.ArgumentParser(description="Generate .epair test fixtures")
+    parser.add_argument("--output-dir", default=FIXTURES_DIR,
+                        help="Directory to write fixtures into")
+    args = parser.parse_args()
+    generate(args.output_dir)
