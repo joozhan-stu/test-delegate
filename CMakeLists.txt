@@ -124,6 +124,9 @@ target_compile_options(torch_delegate_partitioner PRIVATE
 target_link_options(torch_delegate_partitioner PUBLIC
     ${DELEGATE_COMMON_FLAGS}
 )
+target_link_options(torch_delegate_partitioner PUBLIC
+    ${DELEGATE_COMMON_FLAGS}
+)
 
 # ---------------------------------------------------------------------------
 # Static library: torch_delegate_codegen
