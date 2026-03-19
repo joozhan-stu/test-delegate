@@ -167,6 +167,11 @@ def dump_model_json_graph(zf: zipfile.ZipFile, prefix: str) -> None:
                 user_input = spec["user_input"]
                 arg_name = user_input.get("arg", {}).get("as_tensor", {}).get("name", "N/A")
                 print(f"    [USER_INPUT] name={arg_name}")
+            elif "tensor_constant" in spec:
+                const = spec["tensor_constant"]
+                arg_name = const.get("arg", {}).get("name", "N/A")
+                const_name = const.get("tensor_constant_name", "N/A")
+                print(f"    [TENSOR_CONSTANT] name={arg_name}, tensor_constant_name={const_name}")
 
     except KeyError as e:
         print(f"\n  [ERROR] 无法读取 model.json: {e}")

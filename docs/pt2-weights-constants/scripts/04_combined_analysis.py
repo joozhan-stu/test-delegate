@@ -238,9 +238,10 @@ def main() -> None:
   │    - 参数在 state_dict 中仍然可见（导出到 .pt2 后）                              │
   ├────────────────────────────────────────────────────────────────────────────────┤
   │ 2. torch.tensor(...) 常量在 torch.export 2.10 图中的表示                        │
-  │    - 常量以 get_attr 节点出现                                                  │
-  │    - get_attr.target = 属性名称（如 'const_tensor'）                             │
-  │    - get_attr.meta.val.device 与模型所在设备一致                                 │
+  │    - 常量以 placeholder 节点出现（c_ 前缀）                                       │
+  │    - placeholder.target = 属性名称（如 'const_tensor'）                           │
+  │    - 在 input_specs 中 kind=CONSTANT_TENSOR（非 PARAMETER）                      │
+  │    - get_attr 节点仅在 pre-dispatch 图中出现，dispatch 后消失                      │
   ├────────────────────────────────────────────────────────────────────────────────┤
   │ 3. CPU vs GPU 场景差异                                                         │
   │    - 纯 CPU 场景：常量 get_attr.device=cpu                                     │

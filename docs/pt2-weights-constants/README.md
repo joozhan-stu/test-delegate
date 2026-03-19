@@ -35,6 +35,8 @@
 
 **结论：`nn.Parameter` 在 `torch.export 2.10` 中以 `placeholder` 节点出现，而非 `get_attr` 节点。**
 
+> **来源**: PyTorch `torch/export/graph_signature.py:170-175` 明确说明："Export Graph is functional and does not access 'states' like parameters or buffers within the graph via ``getattr`` nodes. Instead, :func:`export` guarantees that parameters, buffers, and constant tensors are lifted out of the graph as inputs."
+
 这与 `torch.fx.symbolic_trace` 的表示方式不同。在 FX 原先的 tracing 中，权重通过 `get_attr` 节点访问；而在 `torch.export 2.10` 中，权重被提升为图的输入（placeholder），与用户输入平等对待。
 
 **图节点示例（`WeightModelCPU` — 纯 CPU Linear 模型）：**
@@ -140,6 +142,8 @@
 ### 4.1 核心发现：常量也作为 Placeholder 节点
 
 **结论：`torch.tensor(...)` 常量（非 Parameter）在 `torch.export 2.10` 中同样以 `placeholder` 节点出现。**
+
+> **来源**: PyTorch `torch/export/graph_signature.py:170-175` + GitHub PR #162926（MTIA 团队）明确证明常量以 `placeholder` 节点出现。PR #123909 说明 `get_attr` 节点仅在 pre-dispatch 图中存在，dispatch 后消失。
 
 这与直觉不同——在 `torch.fx` 时代，buffer 通过 `get_attr` 节点访问。但在 `torch.export 2.10` 中，常量被内联为图的输入节点。
 
@@ -374,6 +378,76 @@ python docs/pt2-weights-constants/scripts/04_combined_analysis.py
 ---
 
 ## 9. 参考来源
+
+### 9.1 权威来源（按可信度排序）
+
+#### PyTorch 源码文档（最高优先级）
+**文件**: `torch/export/graph_signature.py`（PyTorch 2.10 源码）
+
+**关键引述（第 170-175 行）**：
+> "Export Graph is functional and does not access 'states' like parameters or buffers within the graph via ``getattr`` nodes. Instead, :func:`export` guarantees that parameters, buffers, and constant tensors are lifted out of the graph as inputs."
+
+**含义**: 权重（Parameter）、Buffer 和常量（Constant Tensor）都被提升（lifted）为图的输入（placeholder），而不是通过 `get_attr` 节点访问。
+
+**InputKind 枚举（第 81-87 行）**：
+```python
+class InputKind(Enum):
+    USER_INPUT = auto()
+    PARAMETER = auto()
+    BUFFER = auto()
+    CONSTANT_TENSOR = auto()
+    CUSTOM_OBJ = auto()
+    TOKEN = auto()
+```
+
+#### GitHub PR #162926（MTIA 团队，2024）
+**URL**: https://github.com/pytorch/pytorch/pull/162926
+**标题**: "[MTIA] [PyTorch] [Export] Allow setting names for lifted constants before tracing."
+
+**关键证据**（IR 输出对比）：
+```
+Before:
+ %model_layers_0_self_attn_attn_lifted_tensor_0 = placeholder[target='...']
+
+After (with custom name):
+ %model_layers_0_self_attn_attn_kv_cache = placeholder[target='...']
+```
+
+**含义**: PR 明确显示常量在 ExportedProgram 中以 `placeholder` 节点存在，而非 `get_attr`。
+
+#### GitHub PR #123909（2024）
+**URL**: https://github.com/pytorch/pytorch/pull/123909
+**标题**: "fix constant folding with buffer mutation"
+
+**关键发现**：
+```
+The pre dispatch graph is:
+placeholder    arg0_1               arg0              ()                           {}
+get_attr       _tensor_constant0    state             ()                           {}
+```
+
+**含义**: `get_attr` 节点仅在 **pre-dispatch** 图中出现。经过 `dispatch` 变换后（在 ExportedProgram 中），常量变为 `placeholder` 节点。这解释了 FX graph 与 `torch.export` graph 之间的差异。
+
+#### Runtime 验证（本项目脚本）
+所有 4 个脚本的运行结果均证实：权重和常量都以 `placeholder` 节点出现，`get_attr` 节点数量为 0。
+
+---
+
+### 9.2 关键结论的来源映射
+
+| 结论 | 来源 |
+|------|------|
+| 参数以 `placeholder` 出现 | PyTorch 源码 `graph_signature.py:170-175` + Runtime 验证 |
+| 常量以 `placeholder` 出现 | PyTorch 源码 `graph_signature.py:170-175` + PR #162926 + Runtime 验证 |
+| 常量在 `input_specs` 中 kind=CONSTANT_TENSOR（JSON key=`tensor_constant`） | PyTorch 源码 `graph_signature.py:81-87` + Runtime 验证 |
+| `get_attr` 仅在 pre-dispatch 图中存在 | PR #123909 |
+| `.pt2` 中 `data/weights/` 存储权重 | Runtime 验证（Script 03） |
+| `.pt2` 中 `data/constants/` 存储常量 | Runtime 验证（Script 03） |
+| `is_param=true` 表示权重，`false` 表示常量 | Runtime 验证（Script 03）+ PyTorch 源码结构 |
+
+---
+
+### 9.3 其他参考
 
 1. **PyTorch `torch.export` 官方文档**：[docs.pytorch.org/docs/stable/export.html](https://docs.pytorch.org/docs/stable/export.html)
    — 导出 API、ExportedProgram 结构、signature 说明

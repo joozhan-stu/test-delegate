@@ -148,11 +148,11 @@ def main() -> None:
 
         print_separator("CPU vs GPU 常量节点对比结论")
         print("  结论：")
-        print("    1. torch.tensor(...) 常量以 get_attr 节点出现")
+        print("    1. torch.tensor(...) 常量以 placeholder 节点出现（c_ 前缀，如 c_const_tensor）")
         print("    2. 常量在模型中作为 buffer（非 Parameter）通过 self.name 访问")
-        print("    3. GPU 预加载场景：get_attr 节点输出 device=cuda")
+        print("    3. GPU 预加载场景：placeholder 节点输出 device=cuda")
         print("    4. CPU 常量 + GPU 计算：torch.export 拒绝 tracing（设备传播冲突）")
-        print("    5. 常量与权重在 get_attr 表示上没有区别，都是属性访问节点")
+        print("    5. 常量与权重都作为 placeholder 节点，区别在于 is_param 字段和命名前缀（p_ vs c_）")
 
     else:
         print("[INFO] 未检测到 CUDA，运行 CPU-only 分支。")
