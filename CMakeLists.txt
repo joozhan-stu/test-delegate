@@ -41,6 +41,24 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(googletest)
 
 # ---------------------------------------------------------------------------
+# Common compile/link flags (required for ALL targets)
+# ---------------------------------------------------------------------------
+option(ENABLE_ASAN "Build with AddressSanitizer" OFF)
+
+set(DELEGATE_COMMON_FLAGS
+    -Wall
+    -Wextra
+    -Werror
+)
+
+if(ENABLE_ASAN)
+    list(APPEND DELEGATE_COMMON_FLAGS
+        -fsanitize=address
+        -fno-omit-frame-pointer
+    )
+endif()
+
+# ---------------------------------------------------------------------------
 # Static library: torch_delegate_partitioner
 # ---------------------------------------------------------------------------
 add_library(torch_delegate_partitioner STATIC
@@ -61,7 +79,10 @@ target_link_libraries(torch_delegate_partitioner PUBLIC
 
 # Treat warnings as errors; drop -Wpedantic since libtorch headers are not pedantic-clean
 target_compile_options(torch_delegate_partitioner PRIVATE
-    -Wall -Wextra -Werror
+    ${DELEGATE_COMMON_FLAGS}
+)
+target_link_options(torch_delegate_partitioner PUBLIC
+    ${DELEGATE_COMMON_FLAGS}
 )
 
 # ---------------------------------------------------------------------------
@@ -127,7 +148,10 @@ target_link_libraries(torch_delegate_tests PRIVATE
 )
 
 target_compile_options(torch_delegate_tests PRIVATE
-    -Wall -Wextra -Werror
+    ${DELEGATE_COMMON_FLAGS}
+)
+target_link_options(torch_delegate_tests PRIVATE
+    ${DELEGATE_COMMON_FLAGS}
 )
 
 include(GoogleTest)

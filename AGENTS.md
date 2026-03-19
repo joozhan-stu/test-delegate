@@ -92,6 +92,8 @@ torch-delegate/
 - 成员变量加 `_` 后缀，如 `archive_path_`
 - 类名使用大驼峰，如 `EpairPartitioner`、`GraphPartitioner`
 - **零警告原则**：C++ 代码必须在 `-Wall -Wextra -Werror` 下无警告编译；CMake 已配置 `-Werror`，PR 中不允许引入新的编译器警告
+- **公共 Flag 原则**：所有 C++ target（库、可执行文件）必须通过 `DELEGATE_COMMON_FLAGS` 统一管理编译和链接选项；禁止在单个 target 上直接硬编码 `-Wall`/`-Wextra`/`-Werror` 等公共 flags，新增 target 时须显式调用 `target_compile_options` 和 `target_link_options` 并引用此变量。
+- **ASAN 强制原则**：开发期间运行 C++ 测试时**必须**开启 ASAN（`cmake -DENABLE_ASAN=ON`）；提交前须确认 `ctest` 在 ASAN 构建下全部通过且无内存错误报告。
 
 ### 不应做的事（避免过度工程）
 
@@ -131,11 +133,23 @@ cmake -B build \
 cmake --build build -j$(nproc)
 ```
 
+开发期间**推荐**开启 ASAN（需先删除旧 build 缓存或使用新目录）：
+
+```bash
+cmake -B build \
+      -DCMAKE_PREFIX_PATH="$TORCH_CMAKE_PREFIX" \
+      -DENABLE_ASAN=ON
+cmake --build build -j$(nproc)
+```
+
 ### 运行测试
 
 ```bash
 cd build && ctest --output-on-failure
 # 或直接运行：./torch_delegate_tests
+
+# 显式启用 leak detector（Linux 默认已含）
+ASAN_OPTIONS=detect_leaks=1 ./build/torch_delegate_tests
 ```
 
 ### C++ 文件布局
