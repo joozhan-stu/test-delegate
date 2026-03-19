@@ -14,6 +14,7 @@ env/
 
 # Testing
 .pytest_cache/
+tests/cpp/fixtures/
 .coverage
 htmlcov/
 
@@ -28,6 +29,7 @@ htmlcov/
 # Claude Code
 .claude/*
 !.claude/skills/
+!.claude/commands/
 
 # OS
 .DS_Store

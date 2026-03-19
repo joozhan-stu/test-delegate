@@ -93,7 +93,7 @@ EpairPartitioner（对外 API）
 
 **`EpairJsonParser`**：接收 `model.json` 原始字符串，用 nlohmann/json 反序列化，遍历节点列表构建 `NodeDesc`，负责解析 EP JSON 的嵌套 inputs 结构（区分 `as_tensor` 和非 tensor 类型），遇到未知 inputs key 报 Error。
 
-**`GraphPartitioner`**：接收 `ParsedGraph`，顺序执行节点分类→连续段合并→边界分析→组装→校验，产出 `PartitionedGraph` 和 `ValidationResult`。`placeholder` / `output` 节点不放入任何 `ExecutionUnit`，由组装阶段单独读取填充 `graph_input/output_names`。
+**`GraphPartitioner`**：接收 `ParsedGraph`，顺序执行节点分类→连续段合并→边界分析→组装→校验，产出 `PartitionedGraph` 和 `ValidationResult`。`Placeholder` / `Output` 节点不放入任何 `ExecutionUnit`；其余节点按 `NodeRole::NPU` / `NodeRole::CPU` 合并为 `NpuSubgraph` / `CpuSegment`。
 
 **`EpairPartitioner`**：对外公开入口，组合 `EpairArchiveReader`（读取 archive）、`EpairJsonParser`（解析 JSON）、`GraphPartitioner`（分区），暴露 `Partition()` 方法。
 
@@ -128,7 +128,7 @@ EpairJsonParser
     │  （未知 inputs key / 缺 op_type → Error）
     ▼
 GraphPartitioner
-    ├─ 角色分类：NPU / CPU / Placeholder / Output / GetAttr
+    ├─ 角色分类：NPU / CPU / Placeholder / Output
     ├─ 连续段合并：NpuSubgraph / CpuSegment
     ├─ producer map → 各 unit 的 inputs / outputs 边界
     └─ Placeholder/Output → graph_input/output_names
@@ -208,12 +208,17 @@ struct ValidationResult {
 
 ### Gap #7：`get_attr` 节点分区归属
 
-`get_attr` 节点引用权重，不是计算节点。
+**研究结论（PT2 权重研究文档 + PyTorch 2.9/2.10 实测）**：
 
-**解决方案**：
-- 仅被 NPU 节点消费 → 归入对应 `NpuSubgraph`（由 Module 3 从 `archive_path` 读取权重）
-- 有 CPU 节点消费 → 归入对应 `CpuSegment`
-- 不出现在 unit 的 `inputs` / `outputs` 集合中（权重通过 archive 直取，不是跨 unit 的 tensor 数据流）
+`torch.export 2.10` 中，参数（Parameter）、Buffer 和常量（Constant Tensor）均以 **placeholder 节点**形式出现，而非 `get_attr` 节点。`get_attr` 节点仅存在于 `torch.fx.symbolic_trace` 的 pre-dispatch 图中，经过 dispatch 后消失。TorchDelegate 的目标格式（`.epair`）基于 `torch.export 2.10`，因此 `get_attr` 节点在实际输入中不会出现。
+
+**决策**：移除 `get_attr` 节点的专项处理。
+
+- `NodeRole::GetAttr` 枚举值已从 `types.h` 删除
+- `EpairJsonParser` 不再对 target 含 `"get_attr"` 或等于 `"_operator.getitem"` 的节点做特殊识别；此类节点若无 `ascend_ir` 字段，将被解析为 `NodeRole::CPU`，进入 `CpuSegment`
+- `GraphPartitioner` Step 2b（GetAttr 归属逻辑，~46 行）已完全删除
+
+若未来需要支持 pre-dispatch 格式，可在此处重新引入 `get_attr` 处理，并补充对应测试 fixture。
 
 ### Gap #8：组件过细
 

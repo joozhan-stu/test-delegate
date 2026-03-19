@@ -91,6 +91,7 @@ torch-delegate/
 - 函数名、方法名使用大驼峰（UpperCamelCase），如 `Partition()`、`BuildGraph()`
 - 成员变量加 `_` 后缀，如 `archive_path_`
 - 类名使用大驼峰，如 `EpairPartitioner`、`GraphPartitioner`
+- **零警告原则**：C++ 代码必须在 `-Wall -Wextra -Werror` 下无警告编译；CMake 已配置 `-Werror`，PR 中不允许引入新的编译器警告
 
 ### 不应做的事（避免过度工程）
 
@@ -112,9 +113,67 @@ torch-delegate/
 
 ---
 
+## C++ 工程构建
+
+### 前置条件
+
+- 激活包含 PyTorch（libtorch）的 Python 环境
+- CMake >= 3.18，支持 FetchContent（会自动下载 nlohmann/json 和 googletest）
+- 网络可访问 github.com（FetchContent 下载第三方依赖；如需代理，设置 `https_proxy`）
+
+### 生成测试固件
+
+```bash
+# 在激活 PyTorch 环境后运行
+python tests/cpp/gen_fixtures.py
+```
+
+生成 `tests/cpp/fixtures/all_npu.epair`、`mixed.epair`、`all_cpu.epair`。
+
+### 构建
+
+```bash
+TORCH_CMAKE_PREFIX=$(python -c "import torch; print(torch.utils.cmake_prefix_path)")
+cmake -B build \
+      -DCMAKE_PREFIX_PATH="$TORCH_CMAKE_PREFIX" \
+      -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+```
+
+### 运行测试
+
+```bash
+cd build && ctest --output-on-failure
+# 或直接运行：./torch_delegate_tests
+```
+
+### C++ 文件布局
+
+```
+csrc/
+├── common/
+│   ├── types.h                    ← AttrValue/AttrMap、NodeDesc、NpuSubgraph、CpuSegment、
+│   │                                 ExecutionUnit、PartitionedGraph、ValidationResult
+│   ├── epair_archive_reader.h     ← 封装 caffe2::serialize::PyTorchStreamReader
+│   └── epair_archive_reader.cc
+└── partitioner/
+    ├── epair_json_parser.h/.cc    ← EP JSON 字符串 → ParsedGraph
+    ├── graph_partitioner.h/.cc    ← ParsedGraph → PartitionedGraph + ValidationResult
+    ├── epair_partitioner.h/.cc    ← 对外 API：EpairPartitioner::Partition()
+tests/cpp/
+    ├── gen_fixtures.py            ← 生成 .epair 测试固件
+    ├── fixtures/                  ← 生成的固件（git-ignored）
+    ├── test_epair_archive_reader.cc
+    ├── test_epair_json_parser.cc
+    └── test_graph_partitioner.cc
+```
+
+---
+
 ## 当前阶段状态
 
 - [x] 设计文档（`docs/`）
 - [ ] Python 实现（`torch_delegate/`）
 - [ ] 测试（`tests/python/`）
-- [ ] C++ 模块 2–4
+- [x] C++ 模块 2（`csrc/partitioner/`）
+- [ ] C++ 模块 3–4
