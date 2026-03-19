@@ -1,6 +1,9 @@
 #pragma once
 
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 #include "../common/types.h"
 #include "epair_json_parser.h"
@@ -17,4 +20,19 @@ public:
     PartitionedGraph Partition(const ParsedGraph& parsed,
                                const std::string& archive_path,
                                ValidationResult&  result);
+
+private:
+    std::vector<NodeDesc> CollectComputeNodes(const ParsedGraph& parsed);
+    std::vector<ExecutionUnit> MergeIntoUnits(const std::vector<NodeDesc>& compute_nodes);
+    std::unordered_map<std::string, size_t> BuildProducerMap(
+        const std::vector<ExecutionUnit>& units);
+    std::unordered_map<std::string, std::unordered_set<size_t>> BuildConsumerMap(
+        const std::vector<ExecutionUnit>& units);
+    void AssignUnitInputs(std::vector<ExecutionUnit>& units,
+                          const std::unordered_map<std::string, size_t>& producer_map,
+                          const std::unordered_set<std::string>& graph_input_set);
+    void AssignUnitOutputs(
+        std::vector<ExecutionUnit>& units,
+        const std::unordered_map<std::string, std::unordered_set<size_t>>& consumer_map,
+        const std::unordered_set<std::string>& graph_output_set);
 };

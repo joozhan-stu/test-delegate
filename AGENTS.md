@@ -94,6 +94,7 @@ torch-delegate/
 - **零警告原则**：C++ 代码必须在 `-Wall -Wextra -Werror` 下无警告编译；CMake 已配置 `-Werror`，PR 中不允许引入新的编译器警告
 - **公共 Flag 原则**：所有 C++ target（库、可执行文件）必须通过 `DELEGATE_COMMON_FLAGS` 统一管理编译和链接选项；禁止在单个 target 上直接硬编码 `-Wall`/`-Wextra`/`-Werror` 等公共 flags，新增 target 时须显式调用 `target_compile_options` 和 `target_link_options` 并引用此变量。
 - **ASAN 强制原则**：开发期间运行 C++ 测试时**必须**开启 ASAN（`cmake -DENABLE_ASAN=ON`）；提交前须确认 `ctest` 在 ASAN 构建下全部通过且无内存错误报告。
+- **函数规模原则**：C++ 函数/方法应遵循单一职责原则，实现代码建议控制在 50 行以内（非强制），复杂逻辑应提取为私有辅助方法；与"组件规模原则"相同，50 行是参考阈值而非硬性限制，目标是保持函数可读性和可测试性。
 
 ### 不应做的事（避免过度工程）
 

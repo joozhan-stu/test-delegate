@@ -56,7 +56,106 @@ static AttrValue ParseAttrValue(const json& v) {
 }
 
 // ---------------------------------------------------------------------------
-// EpairJsonParser::Parse
+// EpairJsonParser private methods
+// ---------------------------------------------------------------------------
+
+const json* EpairJsonParser::ParseGraphRoot(const json& root, ValidationResult& result) {
+    if (root.contains("graph_module") && root["graph_module"].is_object()) {
+        const json& gm = root["graph_module"];
+        if (gm.contains("graph") && gm["graph"].is_object()) {
+            return &gm["graph"];
+        }
+    }
+    AddError(result, "MISSING_GRAPH", "EP JSON missing graph_module.graph");
+    return nullptr;
+}
+
+std::vector<std::string> EpairJsonParser::ParseIoNames(const json& io_array) {
+    std::vector<std::string> names;
+    for (const auto& entry : io_array) {
+        if (entry.contains("as_tensor") && entry["as_tensor"].is_object()) {
+            const auto& t = entry["as_tensor"];
+            if (t.contains("name") && t["name"].is_string()) {
+                names.push_back(t["name"].get<std::string>());
+            }
+        }
+    }
+    return names;
+}
+
+void EpairJsonParser::ParseNodeOutputs(const json& jnode, NodeDesc& desc) {
+    if (!jnode.contains("outputs") || !jnode["outputs"].is_array()) return;
+    for (const auto& out : jnode["outputs"]) {
+        if (out.contains("as_tensor") && out["as_tensor"].is_object()) {
+            const auto& t = out["as_tensor"];
+            if (t.contains("name") && t["name"].is_string()) {
+                std::string tname = t["name"].get<std::string>();
+                if (desc.name.empty()) desc.name = tname;
+                desc.output_names.push_back(tname);
+            }
+        }
+    }
+}
+
+void EpairJsonParser::ParseNodeRole(const json& jnode, NodeDesc& desc,
+                                    ValidationResult& result) {
+    if (!jnode.contains("ascend_ir") || !jnode["ascend_ir"].is_object()) return;
+    const auto& air = jnode["ascend_ir"];
+    if (!air.contains("op_type") || !air["op_type"].is_string()) {
+        AddError(result, "MISSING_OP_TYPE",
+                 "ascend_ir present but op_type missing or not a string",
+                 desc.name);
+        // Keep role as CPU so parsing continues; node will be invalid
+        return;
+    }
+    desc.role           = NodeRole::NPU;
+    desc.ascend_op_type = air["op_type"].get<std::string>();
+    if (air.contains("attrs") && air["attrs"].is_object()) {
+        for (const auto& [k, v] : air["attrs"].items()) {
+            desc.attrs[k] = ParseAttrValue(v);
+        }
+    }
+}
+
+void EpairJsonParser::ParseNodeInputs(const json& jnode, NodeDesc& desc,
+                                      ValidationResult& result) {
+    if (!jnode.contains("inputs") || !jnode["inputs"].is_array()) return;
+    for (const auto& inp_entry : jnode["inputs"]) {
+        // Each entry has shape: {name, arg:{<key>:<value>}, kind}
+        const json* arg_obj = nullptr;
+        if (inp_entry.contains("arg") && inp_entry["arg"].is_object()) {
+            arg_obj = &inp_entry["arg"];
+        }
+        if (!arg_obj) continue;
+
+        for (const auto& [key, val] : arg_obj->items()) {
+            if (key == "as_tensor") {
+                // Data-flow edge: extract tensor name
+                if (val.is_object() && val.contains("name") && val["name"].is_string()) {
+                    desc.input_names.push_back(val["name"].get<std::string>());
+                }
+            } else if (kKnownNonTensorKeys.count(key)) {
+                // Legal non-tensor input — not a data-flow edge, ignore
+            } else {
+                AddError(result, "UNKNOWN_INPUT_KEY",
+                         std::string("Unknown input key '") + key + "'",
+                         desc.name);
+            }
+        }
+    }
+}
+
+NodeDesc EpairJsonParser::ParseNode(const json& jnode, ValidationResult& result) {
+    NodeDesc desc;
+    desc.role = NodeRole::CPU;  // default
+    ParseNodeOutputs(jnode, desc);
+    ParseNodeRole(jnode, desc, result);
+    ParseNodeInputs(jnode, desc, result);
+    return desc;
+}
+
+// ---------------------------------------------------------------------------
+// EpairJsonParser::Parse — orchestrator
 // ---------------------------------------------------------------------------
 ParsedGraph EpairJsonParser::Parse(const std::string& json_str, ValidationResult& result) {
     ParsedGraph parsed;
@@ -70,127 +169,23 @@ ParsedGraph EpairJsonParser::Parse(const std::string& json_str, ValidationResult
         return parsed;
     }
 
-    // Navigate to graph_module.graph
-    const json* graph_module = nullptr;
-    const json* graph        = nullptr;
-    if (root.contains("graph_module") && root["graph_module"].is_object()) {
-        graph_module = &root["graph_module"];
-        if ((*graph_module).contains("graph") && (*graph_module)["graph"].is_object()) {
-            graph = &(*graph_module)["graph"];
-        }
-    }
-    if (!graph) {
-        AddError(result, "MISSING_GRAPH", "EP JSON missing graph_module.graph");
-        return parsed;
-    }
+    const json* graph = ParseGraphRoot(root, result);
+    if (!graph) return parsed;
 
-    // -----------------------------------------------------------------------
-    // Extract graph_input_names from graph.inputs[*].as_tensor.name
-    // -----------------------------------------------------------------------
     if (graph->contains("inputs") && (*graph)["inputs"].is_array()) {
-        for (const auto& inp : (*graph)["inputs"]) {
-            if (inp.contains("as_tensor") && inp["as_tensor"].is_object()) {
-                const auto& t = inp["as_tensor"];
-                if (t.contains("name") && t["name"].is_string()) {
-                    parsed.graph_input_names.push_back(t["name"].get<std::string>());
-                }
-            }
-        }
+        parsed.graph_input_names = ParseIoNames((*graph)["inputs"]);
     }
-
-    // -----------------------------------------------------------------------
-    // Extract graph_output_names from graph.outputs[*].as_tensor.name
-    // -----------------------------------------------------------------------
     if (graph->contains("outputs") && (*graph)["outputs"].is_array()) {
-        for (const auto& out : (*graph)["outputs"]) {
-            if (out.contains("as_tensor") && out["as_tensor"].is_object()) {
-                const auto& t = out["as_tensor"];
-                if (t.contains("name") && t["name"].is_string()) {
-                    parsed.graph_output_names.push_back(t["name"].get<std::string>());
-                }
-            }
-        }
+        parsed.graph_output_names = ParseIoNames((*graph)["outputs"]);
     }
 
-    // -----------------------------------------------------------------------
-    // Parse nodes
-    // -----------------------------------------------------------------------
     if (!graph->contains("nodes") || !(*graph)["nodes"].is_array()) {
         // Empty graph is valid (will produce a Warning later in GraphPartitioner)
         return parsed;
     }
 
     for (const auto& jnode : (*graph)["nodes"]) {
-        NodeDesc desc;
-        desc.role = NodeRole::CPU;  // default
-
-        // --- Determine node name from first output ---
-        if (jnode.contains("outputs") && jnode["outputs"].is_array()) {
-            for (const auto& out : jnode["outputs"]) {
-                if (out.contains("as_tensor") && out["as_tensor"].is_object()) {
-                    const auto& t = out["as_tensor"];
-                    if (t.contains("name") && t["name"].is_string()) {
-                        std::string tname = t["name"].get<std::string>();
-                        if (desc.name.empty()) desc.name = tname;
-                        desc.output_names.push_back(tname);
-                    }
-                }
-            }
-        }
-
-        // --- Determine role ---
-        std::string target;
-        if (jnode.contains("target") && jnode["target"].is_string()) {
-            target = jnode["target"].get<std::string>();
-        }
-
-        if (jnode.contains("ascend_ir") && jnode["ascend_ir"].is_object()) {
-            const auto& air = jnode["ascend_ir"];
-            if (!air.contains("op_type") || !air["op_type"].is_string()) {
-                AddError(result, "MISSING_OP_TYPE",
-                         "ascend_ir present but op_type missing or not a string",
-                         desc.name);
-                // Keep role as CPU so parsing continues; node will be invalid
-            } else {
-                desc.role           = NodeRole::NPU;
-                desc.ascend_op_type = air["op_type"].get<std::string>();
-                // Parse attrs
-                if (air.contains("attrs") && air["attrs"].is_object()) {
-                    for (const auto& [k, v] : air["attrs"].items()) {
-                        desc.attrs[k] = ParseAttrValue(v);
-                    }
-                }
-            }
-        }
-
-        // --- Parse inputs ---
-        if (jnode.contains("inputs") && jnode["inputs"].is_array()) {
-            for (const auto& inp_entry : jnode["inputs"]) {
-                // Each entry has shape: {name, arg:{<key>:<value>}, kind}
-                const json* arg_obj = nullptr;
-                if (inp_entry.contains("arg") && inp_entry["arg"].is_object()) {
-                    arg_obj = &inp_entry["arg"];
-                }
-                if (!arg_obj) continue;
-
-                for (const auto& [key, val] : arg_obj->items()) {
-                    if (key == "as_tensor") {
-                        // Data-flow edge: extract tensor name
-                        if (val.is_object() && val.contains("name") && val["name"].is_string()) {
-                            desc.input_names.push_back(val["name"].get<std::string>());
-                        }
-                    } else if (kKnownNonTensorKeys.count(key)) {
-                        // Legal non-tensor input — not a data-flow edge, ignore
-                    } else {
-                        AddError(result, "UNKNOWN_INPUT_KEY",
-                                 std::string("Unknown input key '") + key + "'",
-                                 desc.name);
-                    }
-                }
-            }
-        }
-
-        parsed.nodes.push_back(std::move(desc));
+        parsed.nodes.push_back(ParseNode(jnode, result));
     }
 
     return parsed;
