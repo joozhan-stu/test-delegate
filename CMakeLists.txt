@@ -11,6 +11,26 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Torch REQUIRED)
 
 # ---------------------------------------------------------------------------
+# CANN_ROOT — required; must point to CANN installation with include/ and lib64/
+# ---------------------------------------------------------------------------
+set(CANN_ROOT "" CACHE PATH "CANN 安装根路径（含 include/ 和 lib64/ 符号链接）")
+
+if(CANN_ROOT STREQUAL "")
+    message(FATAL_ERROR
+        "CANN_ROOT 未指定。请通过 -DCANN_ROOT=<path> 指定 CANN 安装路径，例如：\n"
+        "  cmake -DCANN_ROOT=/path/to/cann/cann ..."
+    )
+endif()
+
+if(NOT EXISTS "${CANN_ROOT}/include/acl/acl_rt.h")
+    message(FATAL_ERROR
+        "CANN 头文件未找到：${CANN_ROOT}/include/acl/acl_rt.h\n"
+        "请检查 CANN_ROOT 是否正确（应包含 include/acl/ 子目录），"
+        "当前值：CANN_ROOT=${CANN_ROOT}"
+    )
+endif()
+
+# ---------------------------------------------------------------------------
 # FetchContent: nlohmann/json
 # ---------------------------------------------------------------------------
 include(FetchContent)
@@ -57,6 +77,26 @@ if(ENABLE_ASAN)
         -fno-omit-frame-pointer
     )
 endif()
+
+# ---------------------------------------------------------------------------
+# Shared library: cann_stub  (libascendcl.so — stub for CI without NPU hardware)
+# ---------------------------------------------------------------------------
+add_library(cann_stub SHARED
+    tests/cpp/cann_stub/ascendcl.cc
+)
+
+set_target_properties(cann_stub PROPERTIES
+    OUTPUT_NAME "ascendcl"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests/cpp/cann_stub/lib64"
+)
+
+target_include_directories(cann_stub PRIVATE
+    ${CANN_ROOT}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/cann_stub
+)
+
+target_compile_options(cann_stub PRIVATE ${DELEGATE_COMMON_FLAGS})
+target_link_options(cann_stub PRIVATE ${DELEGATE_COMMON_FLAGS})
 
 # ---------------------------------------------------------------------------
 # Static library: torch_delegate_partitioner
@@ -130,12 +170,15 @@ add_executable(torch_delegate_tests
     tests/cpp/test_epair_json_parser.cc
     tests/cpp/test_graph_partitioner.cc
     tests/cpp/test_epair_partitioner.cc
+    tests/cpp/test_cann_stub.cc
 )
 
 add_dependencies(torch_delegate_tests generate_fixtures)
 
 target_include_directories(torch_delegate_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/csrc
+    ${CANN_ROOT}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/cann_stub
 )
 
 target_compile_definitions(torch_delegate_tests PRIVATE
@@ -144,6 +187,7 @@ target_compile_definitions(torch_delegate_tests PRIVATE
 
 target_link_libraries(torch_delegate_tests PRIVATE
     torch_delegate_partitioner
+    cann_stub
     GTest::gtest_main
 )
 
@@ -158,3 +202,9 @@ include(GoogleTest)
 gtest_discover_tests(torch_delegate_tests)
 
 add_test(NAME torch_delegate_tests COMMAND torch_delegate_tests)
+
+# Inject LD_LIBRARY_PATH so the stub libascendcl.so is found at runtime
+# without requiring manual environment setup before running ctest.
+set_tests_properties(torch_delegate_tests PROPERTIES
+    ENVIRONMENT "LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/tests/cpp/cann_stub/lib64:$ENV{LD_LIBRARY_PATH}"
+)
