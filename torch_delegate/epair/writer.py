@@ -1,4 +1,5 @@
 import dataclasses
+import inspect
 import json
 
 import torch
@@ -24,10 +25,21 @@ class EpairWriter:
 
     def write(self, ep: ExportedProgram, output_path: str) -> None:
         with PT2ArchiveWriter(output_path) as writer:
-            weights_config = _package_state_dict(ep, writer)
+            # PyTorch >= 2.10 (merged PR #164196: https://github.com/pytorch/pytorch/commit/2164b661219ab0a76aa018e955ba3d8e8f99c083)
+            # changed _package_state_dict signature from (ep, writer) to (model_name, ep, writer, pickle_protocol=2).
+            # The model_name is used for weight deduplication across multiple models in a single archive.
+            if len(inspect.signature(_package_state_dict).parameters) >= 4:
+                weights_config = _package_state_dict("model", ep, writer)
+            else:
+                weights_config = _package_state_dict(ep, writer)
             _package_payload_config(writer, weights_config, C.WEIGHTS_CONFIG_FILENAME_FORMAT.format("model"))
 
-            constants_config = _package_constants(ep, writer)
+            # PyTorch >= 2.10 (same PR #164196) changed _package_constants signature from (ep, writer) to (model_name, ep, writer).
+            # We use the same compatibility check since both functions were updated in the same PR.
+            if len(inspect.signature(_package_constants).parameters) >= 4:
+                constants_config = _package_constants("model", ep, writer)
+            else:
+                constants_config = _package_constants(ep, writer)
             _package_payload_config(writer, constants_config, C.CONSTANTS_CONFIG_FILENAME_FORMAT.format("model"))
 
             artifact = serialize(ep)
