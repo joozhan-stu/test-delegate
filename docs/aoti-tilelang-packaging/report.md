@@ -306,41 +306,126 @@ TorchDelegate 基于 `torch.export` 工作，只处理 ATen 算子，不涉及 T
 
 ### 9.3 torch.compile 尝试处理 TileLang 时会发生什么
 
-当用户尝试用 `torch.compile(backend='inductor')` 编译包含 TileLang 算子的模型时：
+#### 核心结论：既不报错也不静默 fallback，而是被作为普通 Python callable 对象处理
+
+当用户尝试用 `torch.compile(backend='inductor')` 编译包含 TileLang 算子的模型时，Dynamo 对 `JITImpl` 的处理路径**既不是报 "expected function" 错误，也不是静默 fallback**。
+
+#### Dynamo 对 JITImpl 的实际处理路径
+
+**`@tilelang.jit` 返回的是 `JITImpl` 类实例（不是函数），关键类型特征如下：**
+
+```python
+@tilelang.jit
+def tilelang_gemm(A, B):
+    ...
+
+# 实际类型
+type(tilelang_gemm)                          # → <class 'tilelang.jit.JITImpl'>
+isinstance(tilelang_gemm, JITImpl)            # → True
+callable(tilelang_gemm)                      # → True
+isinstance(tilelang_gemm, types.FunctionType) # → False
+torch._dynamo.utils.is_function(tilelang_gemm) # → False  ← 关键！
+```
+
+**Dynamo 追踪流程：**
 
 ```
 torch.compile(model)
     │
-    ├─ Dynamo 追踪
-    │   └─ 遇到 TileLang @tilelang.jit 装饰的函数
-    │       └─ 无法内联 → 报 "expected function" 错误
-    │          或被当作普通 Python 函数处理
+    ├─ Dynamo 追踪 forward
+    │   └─ 遇到 self.kernel(x, y)（JITImpl 实例调用）
+    │       │
+    │       ├─ torch._dynamo.utils.is_function(JITImpl_instance) → False
+    │       │   原因：is_function() 只识别 FunctionType/BuiltinFunctionType，
+    │       │   JITImpl 是 class instance，不属于这两类
+    │       │
+    │       ├─ 不走 UserFunctionVariable 路径（因为 is_function=False）
+    │       ├─ 走 UserDefinedObjectVariable 路径
+    │       │
+    │       ├─ UserDefinedObjectVariable.call_function 检测到：
+    │       │   callable(self.value) → True（JITImpl 有 __call__）
+    │       │   → self.call_method(tx, "__call__", args, kwargs)
+    │       │
+    │       └─ JITImpl.__call__() 在 tracing 期间被真正执行
+    │           （eager 模式：编译 + 执行）
+    │           └─ 返回 TVM/DLPack tensor 对象（不是 torch.Tensor）
     │
-    └─ 如果 TileLang 算子被 fallback 到 aten op
-        └─ 则只执行 aten 路径，TileLang 编译路径被忽略
+    ├─ Dynamo 将返回值作为普通 Python 对象纳入 FX graph
+    │   （不报 "expected function"，因为 Dynamo 知道它是个 callable）
+    │
+    └─ 后续操作使用该返回值时：
+        ├─ torch.compile 模式：AttributeError — 'DLPackLike' has no attribute 'shape'
+        └─ torch.export 模式：RuntimeError — output is not a known type
 ```
 
-### 9.4 验证脚本说明
+#### 实际报错示例
+
+**torch.compile 模式（返回值被使用）：**
+```
+torch.compile(model) 完成
+RuntimeError: 'DLPackLike' object has no attribute 'shape'
+```
+
+**torch.export 模式（返回值被使用）：**
+```
+torch.export.export(model, (x, y))
+RuntimeError: Found <class 'DLPackLike'> in output, which is not a known type.
+If this type holds tensors, you need to register a pytree for it.
+See https://github.com/pytorch/functorch/issues/475
+```
+
+#### 为什么不是"报 expected function 错误"
+
+Dynamo 的 `expected function` 错误来自 `VariableTracker.call_function` 基类（`base.py:506`）：
+
+```python
+def call_function(self, tx, args, kwargs):
+    unimplemented(
+        gb_type="Unsupported function call",
+        explanation=f"Dynamo does not know how to trace the function `{self.debug_repr()}`",
+    )
+```
+
+但 `UserDefinedObjectVariable` **override 了 `call_function`**，在 `user_defined.py:1313-1317`：
+
+```python
+elif callable(self.value):
+    if self.source:
+        source = AttrSource(self.cls_source, "__call__")
+        install_guard(source.make_guard(GuardBuilder.CLOSURE_MATCH))
+    return self.call_method(tx, "__call__", args, kwargs)  # ← 不走基类的 unimplemented
+```
+
+由于 `JITImpl.__call__` 存在，`callable(self.value) = True`，所以走 `call_method` 路径，**永远不触发基类的 `unimplemented`**。
+
+#### 为什么也不是"静默 fallback"
+
+Dynamo 确实尝试处理了 `JITImpl.__call__`——它执行了 `call_method(__call__)`，触发了真实的 TileLang 编译流程。只是返回值类型不被 PyTorch 的 FX graph 机制所支持。
+
+#### 验证脚本说明
 
 | 脚本 | 功能 |
 |------|------|
 | `01_tilelang_operator_inspect.py` | 检查 TileLang 算子结构和 torch.export 表现 |
 | `02_tilelang_compile_inspect.py` | 检查 TileLang 缓存结构和 TorchKernelCache 状态 |
+| `03_dynamo_tilelang_behavior.py` | 验证 Dynamo 对 JITImpl 的实际处理路径和报错类型 |
 
 ---
 
 ## 10. 结论
 
-**一句话结论：** TileLang 算子**无法**通过 AOTI 正常打包，因为 TileLang 与 PyTorch AOTInductor 之间完全没有集成机制——TileLang 使用独立的 JIT 编译流程，编译产物只缓存到本地磁盘，不支持嵌入到 `.so` 文件。
+**一句话结论：** TileLang 算子**无法**通过 AOTI 正常打包，因为 TileLang 与 PyTorch AOTInductor 之间完全没有集成机制。TileLang 使用独立的 JIT 编译流程（`JITImpl` 类实例，`is_function()=False`），Dynamo 将其作为普通 Python callable 对象处理（`UserDefinedObjectVariable` → `call_method(__call__)`），`JITImpl.__call__` 在 tracing 期间真正执行并返回 TVM/DLPack tensor，该返回值不是 `torch.Tensor` 导致后续操作失败。编译产物只缓存到本地磁盘，不支持嵌入到 `.so` 文件。
 
 **关键证据（脚本验证）：**
 
 | 验证项 | 结果 | 说明 |
 |--------|------|------|
+| `@tilelang.jit` 返回类型 | `JITImpl` 类实例 | 不是 `FunctionType`，`is_function()=False` |
 | TorchKernelCache | 空占位符 | 源码只有 `class TorchKernelCache(KernelCache): ...` |
 | NVRTC 编译产物 | 本地缓存 | 存放在 `TILELANG_CACHE_DIR/<hash>/kernel.cubin` |
 | torch.compile 集成 | 无 | `@tilelang.jit` 不经过 `torch.compile` |
-| TritonBundler 等效 | 无 | 无 AOT 打包机制 |
+| Dynamo 对 JITImpl 处理 | UserDefinedObjectVariable 路径 | `callable()=True` → `call_method(__call__)` |
+| torch.compile 报错 | `AttributeError` 或 `RuntimeError` | 返回值是 DLPack 对象而非 torch.Tensor |
 
 **如果要支持 TileLang 算子**，需要：
 1. 实现 `TorchKernelCache`（参考 `NVRTCKernelCache`）
@@ -355,3 +440,4 @@ torch.compile(model)
 |------|------|
 | `01_tilelang_operator_inspect.py` | 检查 TileLang 算子结构和 torch.export 表现 |
 | `02_tilelang_compile_inspect.py` | 检查 TileLang 缓存结构和 TorchKernelCache 状态 |
+| `03_dynamo_tilelang_behavior.py` | 验证 Dynamo 对 JITImpl 的实际处理路径和报错类型 |
