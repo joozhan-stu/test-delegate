@@ -126,6 +126,21 @@ target_link_options(torch_delegate_partitioner PUBLIC
 )
 
 # ---------------------------------------------------------------------------
+# Static library: torch_delegate_codegen
+# ---------------------------------------------------------------------------
+add_library(torch_delegate_codegen STATIC
+    csrc/hetero_codegen/hetero_codegen.cc
+)
+target_include_directories(torch_delegate_codegen PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/csrc
+)
+target_link_libraries(torch_delegate_codegen PUBLIC
+    torch_delegate_partitioner
+)
+target_compile_options(torch_delegate_codegen PRIVATE ${DELEGATE_COMMON_FLAGS})
+target_link_options(torch_delegate_codegen PUBLIC  ${DELEGATE_COMMON_FLAGS})
+
+# ---------------------------------------------------------------------------
 # Test executable: torch_delegate_tests
 # ---------------------------------------------------------------------------
 enable_testing()
@@ -171,6 +186,7 @@ add_executable(torch_delegate_tests
     tests/cpp/test_graph_partitioner.cc
     tests/cpp/test_epair_partitioner.cc
     tests/cpp/test_cann_stub.cc
+    tests/cpp/test_hetero_codegen.cc
 )
 
 add_dependencies(torch_delegate_tests generate_fixtures)
@@ -181,14 +197,34 @@ target_include_directories(torch_delegate_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/cann_stub
 )
 
+get_filename_component(TORCH_LIB_DIR "${TORCH_LIBRARY}" DIRECTORY)
+set(CANN_STUB_LIB_DIR "${CMAKE_BINARY_DIR}/tests/cpp/cann_stub/lib64")
+# TORCH_INCLUDE_DIRS is a semicolon-separated CMake list; take only the base
+# include dir (the first entry) — the torch/csrc/api/include sub-path is
+# derived from it in the generated compile command.
+list(GET TORCH_INCLUDE_DIRS 0 TORCH_INCLUDE_DIR_FIRST)
+
+target_compile_definitions(torch_delegate_codegen PRIVATE
+    TORCH_INCLUDE_DIR="${TORCH_INCLUDE_DIR_FIRST}"
+    TORCH_LIB_DIR="${TORCH_LIB_DIR}"
+    CANN_ROOT="${CANN_ROOT}"
+    CANN_STUB_LIB_DIR="${CANN_STUB_LIB_DIR}"
+)
+
 target_compile_definitions(torch_delegate_tests PRIVATE
     FIXTURES_DIR="${FIXTURES_DIR}"
+    TORCH_INCLUDE_DIR="${TORCH_INCLUDE_DIR_FIRST}"
+    TORCH_LIB_DIR="${TORCH_LIB_DIR}"
+    CANN_ROOT="${CANN_ROOT}"
+    CANN_STUB_LIB_DIR="${CANN_STUB_LIB_DIR}"
 )
 
 target_link_libraries(torch_delegate_tests PRIVATE
     torch_delegate_partitioner
+    torch_delegate_codegen
     cann_stub
     GTest::gtest_main
+    dl
 )
 
 target_compile_options(torch_delegate_tests PRIVATE
