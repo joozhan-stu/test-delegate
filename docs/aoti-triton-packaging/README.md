@@ -9,6 +9,7 @@
 | `01_triton_kernel_inspect.py` | 检查模型是否使用 Triton kernel，并查看缓存 | torch, CUDA |
 | `02_aoti_compile_and_inspect.py` | 执行 AOTI 编译，检查输出产物和 CUBIN 嵌入情况 | torch, CUDA |
 | `03_cubin_embed_verify.py` | 深入分析 .so 文件，验证 CUBIN 是否嵌入 | nm, objdump, readelf, strings |
+| `04_fx_graph_triton_analysis.py` | 分析 Triton 算子在 FX graph 中的表现形式和 symbolic shape 推导 | torch, triton |
 
 ## 快速开始
 

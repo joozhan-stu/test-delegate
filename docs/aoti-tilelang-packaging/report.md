@@ -276,7 +276,60 @@ TorchDelegate 基于 `torch.export` 工作，只处理 ATen 算子，不涉及 T
 
 ---
 
-## 9. 结论
+## 9. TileLang 算子在 FX graph 中的表现形式
+
+### 9.1 核心发现：TileLang 完全无法进入 torch.compile 的 FX graph
+
+**结论先行：TileLang 算子完全不能进入 `torch.compile` 的 FX graph，因为 TileLang 使用独立的编译路径，与 PyTorch 无官方集成。**
+
+**对比 Triton vs TileLang 在 FX graph 中的表现：**
+
+| 维度 | Triton | TileLang |
+|------|--------|----------|
+| **与 torch.compile 集成** | ✅ 通过 HOP `triton_kernel_wrapper_mutation` | ❌ 完全没有集成 |
+| **FX graph 表现** | `call_function(target=triton_kernel_wrapper_mutation)` | N/A - 不经过 torch.compile |
+| **编译机制** | 两趟编译（autotune → codegen） | 独立 JIT（TVM/NVRTC） |
+| **TorchKernelCache** | N/A | 空占位符（无实际实现） |
+| **AOTI 打包支持** | ✅ CUBIN 可嵌入 .so | ❌ 无机制 |
+
+### 9.2 TileLang 为何无法进入 FX graph
+
+1. **装饰器不同**：TileLang 使用 `@tilelang.jit`，不经过 `torch.compile` 的 Dynamo 追踪
+2. **独立编译**：TileLang 通过 TVM/NVRTC 独立编译，不生成 Inductor IR
+3. **无 HOP**：TileLang 没有类似 `triton_kernel_wrap` 的 HigherOrderOperator
+4. **TorchKernelCache 是空占位符**：
+   ```python
+   # tilelang/jit/adapter/torch/kernel_cache.py
+   class TorchKernelCache(KernelCache):
+       ...  # 只有 class 定义 + pass，无实际实现
+   ```
+
+### 9.3 torch.compile 尝试处理 TileLang 时会发生什么
+
+当用户尝试用 `torch.compile(backend='inductor')` 编译包含 TileLang 算子的模型时：
+
+```
+torch.compile(model)
+    │
+    ├─ Dynamo 追踪
+    │   └─ 遇到 TileLang @tilelang.jit 装饰的函数
+    │       └─ 无法内联 → 报 "expected function" 错误
+    │          或被当作普通 Python 函数处理
+    │
+    └─ 如果 TileLang 算子被 fallback 到 aten op
+        └─ 则只执行 aten 路径，TileLang 编译路径被忽略
+```
+
+### 9.4 验证脚本说明
+
+| 脚本 | 功能 |
+|------|------|
+| `01_tilelang_operator_inspect.py` | 检查 TileLang 算子结构和 torch.export 表现 |
+| `02_tilelang_compile_inspect.py` | 检查 TileLang 缓存结构和 TorchKernelCache 状态 |
+
+---
+
+## 10. 结论
 
 **一句话结论：** TileLang 算子**无法**通过 AOTI 正常打包，因为 TileLang 与 PyTorch AOTInductor 之间完全没有集成机制——TileLang 使用独立的 JIT 编译流程，编译产物只缓存到本地磁盘，不支持嵌入到 `.so` 文件。
 
