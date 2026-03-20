@@ -38,7 +38,8 @@ torch-delegate/
     ├── adr-001-ep-to-epair.md
     ├── module_2_partitioning.md
     ├── module_3_backend.md
-    └── module_4_scheduler.md
+    ├── module_4_scheduler.md
+    └── cann_stub.md                       ← CANN stub 设计文档
 ```
 
 ---
@@ -96,6 +97,15 @@ torch-delegate/
 - **ASAN 强制原则**：开发期间运行 C++ 测试时**必须**开启 ASAN（`cmake -DENABLE_ASAN=ON`）；提交前须确认 `ctest` 在 ASAN 构建下全部通过且无内存错误报告。
 - **函数规模原则**：C++ 函数/方法应遵循单一职责原则，实现代码建议控制在 50 行以内（非强制），复杂逻辑应提取为私有辅助方法；与"组件规模原则"相同，50 行是参考阈值而非硬性限制，目标是保持函数可读性和可测试性。
 
+### CANN stub
+
+- **CANN_ROOT 必须显式指定**：`cmake` 时必须传入 `-DCANN_ROOT=<path>`，指向含 `include/acl/` 和 `lib64/` 的 CANN 安装目录；未指定或头文件不存在均报 `FATAL_ERROR`。
+- **stub 与真实库 ABI 等价**：`libascendcl.so` stub 的 SONAME 和导出符号与真实 CANN 库相同，输出到 `${build}/tests/cpp/cann_stub/lib64/libascendcl.so`；编译期无需区分 stub/生产模式，运行时通过 `LD_LIBRARY_PATH` 决定加载哪个。
+- **ctest 自动注入 LD_LIBRARY_PATH**：`CMakeLists.txt` 通过 `set_tests_properties` 将 stub 路径注入到 `ctest` 运行环境，无需手动设置。
+- **头文件策略**：stub 实现文件直接 `#include <acl/acl_rt.h>`，使用真实 CANN 头文件中的类型定义，不拷贝、不重新定义任何 ACL 类型。
+- **stub 文件命名规则**：一个 `.cc` 文件对应一个 `.so`，文件名与 `.so` 去掉 `lib` 前缀后的名称相同（如 `ascendcl.cc` → `libascendcl.so`）；新增 stub `.so` 时在同目录新增对应 `.cc`，不修改已有文件。
+- **测试控制接口**：仅供测试文件使用的 `cann_stub_control.h`（`cann_stub` 命名空间）提供 `Reset()`、`IsInitialized()`、`CurrentDevice()`、`LiveStreamCount()`、`LiveAllocCount()`、`SetNextError()`、`LiveAllocSizes()`；每个 GTest fixture 须在 `SetUp()` 调用 `Reset()`，在 `TearDown()` 断言无流/内存泄漏。
+
 ### 不应做的事（避免过度工程）
 
 - 不在 Python 侧做切图（切图推迟到 C++ 模块 2）
@@ -130,6 +140,7 @@ torch-delegate/
 TORCH_CMAKE_PREFIX=$(python -c "import torch; print(torch.utils.cmake_prefix_path)")
 cmake -B build \
       -DCMAKE_PREFIX_PATH="$TORCH_CMAKE_PREFIX" \
+      -DCANN_ROOT=/path/to/cann \
       -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 ```
@@ -139,6 +150,7 @@ cmake --build build -j$(nproc)
 ```bash
 cmake -B build \
       -DCMAKE_PREFIX_PATH="$TORCH_CMAKE_PREFIX" \
+      -DCANN_ROOT=/path/to/cann \
       -DENABLE_ASAN=ON
 cmake --build build -j$(nproc)
 ```
@@ -152,6 +164,8 @@ cd build && ctest --output-on-failure
 # 显式启用 leak detector（Linux 默认已含）
 ASAN_OPTIONS=detect_leaks=1 ./build/torch_delegate_tests
 ```
+
+`ctest` 会自动通过 `set_tests_properties` 注入 `LD_LIBRARY_PATH`，使测试加载 stub `libascendcl.so`，无需手动设置。
 
 ### C++ 文件布局
 
@@ -167,10 +181,14 @@ csrc/
     ├── graph_partitioner.h/.cc    ← ParsedGraph → PartitionedGraph + ValidationResult
     ├── epair_partitioner.h/.cc    ← 对外 API：EpairPartitioner::Partition()
 tests/cpp/
+    ├── cann_stub/
+    │   ├── ascendcl.cc            ← libascendcl.so stub 实现（9 个 ACL API）
+    │   └── cann_stub_control.h    ← 测试控制接口（Reset/查询/错误注入）
     ├── gen_fixtures.py            ← 生成 .epair 测试固件（CMake 自动调用；支持 --output-dir）
     ├── test_epair_archive_reader.cc
     ├── test_epair_json_parser.cc
-    └── test_graph_partitioner.cc
+    ├── test_graph_partitioner.cc
+    └── test_cann_stub.cc          ← CANN stub 单元测试（19 个测试用例）
 ```
 
 ---
@@ -181,4 +199,5 @@ tests/cpp/
 - [ ] Python 实现（`torch_delegate/`）
 - [ ] 测试（`tests/python/`）
 - [x] C++ 模块 2（`csrc/partitioner/`）
+- [x] CANN stub（`tests/cpp/cann_stub/`）
 - [ ] C++ 模块 3–4
