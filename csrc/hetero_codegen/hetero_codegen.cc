@@ -194,8 +194,11 @@ void RunCompileCommand(const std::string& cmd) {
 std::string BuildCompileCommand(const std::string& src_path,
                                 const std::string& out_path) {
     std::ostringstream cmd;
-    cmd << "g++ -std=c++17 -O2 -shared -fPIC"
-        << " -isystem " << TORCH_INCLUDE_DIR
+    cmd << "g++ -std=c++17 -O2 -shared -fPIC";
+#ifdef ENABLE_ASAN
+    cmd << " -fsanitize=address -fno-omit-frame-pointer";
+#endif
+    cmd << " -isystem " << TORCH_INCLUDE_DIR
         << " -isystem " << TORCH_INCLUDE_DIR << "/torch/csrc/api/include"
         << " -isystem " << CANN_ROOT << "/include"
         << " " << src_path

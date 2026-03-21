@@ -212,6 +212,7 @@ target_compile_definitions(torch_delegate_codegen PRIVATE
     TORCH_LIB_DIR="${TORCH_LIB_DIR}"
     CANN_ROOT="${CANN_ROOT}"
     CANN_STUB_LIB_DIR="${CANN_STUB_LIB_DIR}"
+    ENABLE_ASAN=${ENABLE_ASAN}
 )
 
 target_compile_definitions(torch_delegate_tests PRIVATE
