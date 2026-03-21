@@ -130,17 +130,20 @@ torch-delegate/
 
 ### 前置条件
 
-- 激活包含 PyTorch（libtorch）的 Python 环境
 - CMake >= 3.18，支持 FetchContent（会自动下载 nlohmann/json 和 googletest）
 - 网络可访问 github.com（FetchContent 下载第三方依赖；如需代理，设置 `https_proxy`）
+- 独立 libtorch 分发包（已包含在项目 `../opensdk/libtorch/libtorch`）
+- CANN 安装包（路径通过 `-DCANN_ROOT` 指定）
+- Python 环境（用于运行 fixture 生成脚本 `tests/cpp/gen_fixtures.py`，该脚本依赖 `torch` 包）
 
 ### 构建
 
+TorchDelegate **必须显式指定 `-DTorch_DIR`**，指向独立 libtorch 分发包的 `TorchConfig.cmake` 所在目录。不支持使用 Python wheel 的 `libtorch.so`（来自 `venv/site-packages/torch/lib`），因为 wheel 版会导出 STL 符号（如 `std::filesystem::remove_all`）与系统 `libstdc++` 冲突导致 SIGSEGV。
+
 ```bash
-TORCH_CMAKE_PREFIX=$(python -c "import torch; print(torch.utils.cmake_prefix_path)")
 cmake -B build \
-      -DCMAKE_PREFIX_PATH="$TORCH_CMAKE_PREFIX" \
-      -DCANN_ROOT=/path/to/cann \
+      -DCANN_ROOT=/path/to/cann/cann \
+      -DTorch_DIR=/path/to/libtorch/share/cmake/Torch \
       -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 ```
@@ -149,10 +152,26 @@ cmake --build build -j$(nproc)
 
 ```bash
 cmake -B build \
-      -DCMAKE_PREFIX_PATH="$TORCH_CMAKE_PREFIX" \
-      -DCANN_ROOT=/path/to/cann \
+      -DCANN_ROOT=/path/to/cann/cann \
+      -DTorch_DIR=/path/to/libtorch/share/cmake/Torch \
       -DENABLE_ASAN=ON
 cmake --build build -j$(nproc)
+```
+
+### 验证构建结果
+
+构建完成后，验证测试二进制已正确链接独立 libtorch（而非 Python venv 的 torch/lib）：
+
+```bash
+# 检查 RUNPATH：不应包含 site-packages/torch/lib
+readelf -d build/torch_delegate_tests | grep RUNPATH
+
+# 检查实际加载的 libtorch.so 路径
+ldd build/torch_delegate_tests | grep libtorch.so
+
+# 确认 libtorch.so 不导出 std::filesystem::remove_all（独立 libtorch 的特征）
+nm -D $(ldd build/torch_delegate_tests | grep libtorch.so | awk '{print $3}') | c++filt | grep 'std::filesystem::remove_all'
+# 期望输出：（无输出，表示独立 libtorch 不导出该符号）
 ```
 
 ### 运行测试

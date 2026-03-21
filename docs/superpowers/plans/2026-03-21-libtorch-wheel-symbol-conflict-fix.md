@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 修复 `std::filesystem::remove_all()` 在 Python wheel 版 libtorch 环境下的 SIGSEGV 崩溃问题，将 C++ 构建系统默认切换到独立 libtorch 分发包。
+**Goal:** 修复 `std::filesystem::remove_all()` 在 Python wheel 版 libtorch 环境下的 SIGSEGV 崩溃问题，要求 `-DTorch_DIR` 必须显式指定指向独立 libtorch 分发包。
 
-**Architecture:** 问题根因是 Python wheel 版 `libtorch.so` 导出了 `std::filesystem::remove_all` 等 STL 符号，与系统 `libstdc++` 形成符号冲突。解决方案是将 CMake 构建系统的 `find_package(Torch)` 指向独立 libtorch 分发包（`/home/ubuntu/code/opensdk/libtorch/libtorch`），不再依赖 Python venv 中的 `torch/lib`。
+**Architecture:** 问题根因是 Python wheel 版 `libtorch.so` 导出了 `std::filesystem::remove_all` 等 STL 符号，与系统 `libstdc++` 形成符号冲突。解决方案是要求 `-DTorch_DIR` 必须显式指定，指向独立 libtorch 分发包，不再依赖 Python venv 中的 `torch/lib`。CMakeLists.txt 中不再有硬编码的本地路径默认值。
 
 **Tech Stack:** CMake 3.18+, 独立 libtorch (PyTorch C++ 分发包), CANN, GoogleTest
 
@@ -14,8 +14,8 @@
 
 | 文件 | 操作 | 说明 |
 |------|------|------|
-| `CMakeLists.txt` | 已修改 | 第 8-21 行添加 `Torch_DIR` 缓存变量，默认指向独立 libtorch |
-| `AGENTS.md` | 修改 | 更新 C++ 工程构建部分，替换旧的 `TORCH_CMAKE_PREFIX` 说明 |
+| `CMakeLists.txt` | 已修改 | 第 8-27 行添加 `Torch_DIR` 缓存变量，`-DTorch_DIR` 必须显式指定，无默认值 |
+| `AGENTS.md` | 修改 | 更新 C++ 工程构建部分，反映 `-DTorch_DIR` 必须显式指定 |
 | `docs/remove_all-crash-with-libtorch-wheel.md` | 修改 | 添加 "Resolution" 节，记录问题结论和最终方案 |
 
 ---

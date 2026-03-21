@@ -242,5 +242,78 @@ std::filesystem::remove(dir);
 
 ## 结论（一句话版）
 
-本次 `std::filesystem::remove_all()` 崩溃，本质上不是一个“文件删除 API 自身缺陷”问题，而是 **Python wheel 版 `libtorch` 进入 C++ 测试进程后引发的标准库符号/运行时环境冲突问题**；最终解决方案是 **改为链接独立 libtorch，并停止让 C++ 二进制依赖 venv 中的 `torch/lib`**。 ([GitHub][5])
+本次 `std::filesystem::remove_all()` 崩溃，本质上不是一个”文件删除 API 自身缺陷”问题，而是 **Python wheel 版 `libtorch` 进入 C++ 测试进程后引发的标准库符号/运行时环境冲突问题**；最终解决方案是 **改为链接独立 libtorch，并停止让 C++ 二进制依赖 venv 中的 `torch/lib`**。 ([GitHub][5])
 
+---
+
+## Resolution（已解决）
+
+### 修复方案
+
+问题已通过修改 `CMakeLists.txt` 修复：C++ 构建系统要求 `-DTorch_DIR` 必须显式指定，指向独立 libtorch 分发包的 `TorchConfig.cmake` 目录。不再从 Python venv 的 `site-packages/torch/lib` 获取 `TORCH_LIBRARIES`。
+
+### 关键改动
+
+**文件：** `CMakeLists.txt` 第 8-27 行
+
+```cmake
+# ---------------------------------------------------------------------------
+# Find libtorch
+#
+# Torch_DIR must be specified explicitly (-DTorch_DIR=/path/to/libtorch/share/cmake/Torch).
+# Using the Python wheel's libtorch is NOT supported because the wheel's libtorch.so
+# exports STL symbols (e.g., std::filesystem::remove_all) which conflict with system
+# libstdc++ and cause SIGSEGV at runtime.
+# ---------------------------------------------------------------------------
+set(Torch_DIR “” CACHE PATH “libtorch CMake config directory (TorchConfig.cmake)”)
+if(Torch_DIR STREQUAL “”)
+    message(FATAL_ERROR
+        “Torch_DIR must be specified. For example:\n”
+        “  cmake -B build -DTorch_DIR=/path/to/libtorch/share/cmake/Torch ...\n\n”
+        “Do NOT use the Python wheel's libtorch (from venv/site-packages/torch/lib) —\n”
+        “it exports STL symbols that conflict with system libstdc++ and cause crashes.”
+    )
+endif()
+find_package(Torch REQUIRED)
+```
+
+### 验证方法
+
+修复后，测试二进制的 RUNPATH 和库依赖均发生变化：
+
+| 指标 | 修复前（有问题） | 修复后 |
+|------|-----------------|--------|
+| RUNPATH | 包含 `venv/.../torch/lib` | 指向用户指定的独立 libtorch |
+| `libtorch.so` 来源 | Python wheel | 独立分发包 |
+| `std::filesystem::remove_all` 导出 | `T`（wheel 版导出） | 无（独立版不导出） |
+| 测试执行 | 可能崩溃 | 全部通过 |
+
+验证命令：
+
+```bash
+# 1. 检查 RUNPATH 不含 venv torch/lib
+readelf -d build/torch_delegate_tests | grep RUNPATH
+
+# 2. 检查 libtorch.so 来自独立分发包
+ldd build/torch_delegate_tests | grep libtorch.so
+
+# 3. 确认独立 libtorch 不导出 remove_all（无输出 = 正确）
+nm -D $(ldd build/torch_delegate_tests | grep libtorch.so | awk '{print $3}') | c++filt | grep 'std::filesystem::remove_all'
+
+# 4. 运行测试验证无崩溃
+cd build && ctest --output-on-failure
+```
+
+### 工程约束（已写入 AGENTS.md）
+
+1. **C++ 目标禁止直接链接 Python wheel 中的 `torch/lib`**
+2. **统一使用独立 libtorch 作为 C++ 依赖源，`-DTorch_DIR` 必须显式指定**
+3. **发布前必须检查二进制 `RUNPATH` 与实际 `ldd` 结果**
+4. **若出现神秘 std/ABI/segfault 问题，优先排查 wheel 依赖、符号可见性和 C++ runtime 混用**
+
+### 相关文件
+
+- `CMakeLists.txt` — 要求 `-DTorch_DIR` 显式指定，不再有默认值
+- `AGENTS.md` — 更新 C++ 工程构建说明，反映 `-DTorch_DIR` 必须性
+
+---

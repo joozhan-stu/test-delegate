@@ -7,7 +7,21 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # ---------------------------------------------------------------------------
 # Find libtorch
+#
+# Torch_DIR must be specified explicitly (-DTorch_DIR=/path/to/libtorch/share/cmake/Torch).
+# Using the Python wheel's libtorch is NOT supported because the wheel's libtorch.so
+# exports STL symbols (e.g., std::filesystem::remove_all) which conflict with system
+# libstdc++ and cause SIGSEGV at runtime.
 # ---------------------------------------------------------------------------
+set(Torch_DIR "" CACHE PATH "libtorch CMake config directory (TorchConfig.cmake)")
+if(Torch_DIR STREQUAL "")
+    message(FATAL_ERROR
+        "Torch_DIR must be specified. For example:\n"
+        "  cmake -B build -DTorch_DIR=/path/to/libtorch/share/cmake/Torch ...\n\n"
+        "Do NOT use the Python wheel's libtorch (from venv/site-packages/torch/lib) —\n"
+        "it exports STL symbols that conflict with system libstdc++ and cause crashes."
+    )
+endif()
 find_package(Torch REQUIRED)
 
 # ---------------------------------------------------------------------------
