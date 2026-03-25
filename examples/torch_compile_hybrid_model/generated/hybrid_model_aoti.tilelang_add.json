@@ -1,0 +1,12 @@
+{
+  "op": "demo_kernels::tilelang_add",
+  "tilelang_runtime": "/home/zhanjun/File/TorchDelegate/torch-delegate/examples/torch_compile_hybrid_model/generated/hybrid_model_aoti.tilelang_add.so",
+  "entry_name": "main",
+  "dtype": "torch.float32",
+  "shape": [
+    8,
+    16
+  ],
+  "numel": 128,
+  "validation_max_diff": 0.0
+}

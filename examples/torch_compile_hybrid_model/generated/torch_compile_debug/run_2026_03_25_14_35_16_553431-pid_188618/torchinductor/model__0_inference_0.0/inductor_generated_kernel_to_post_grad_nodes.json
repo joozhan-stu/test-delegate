@@ -1,0 +1,1 @@
+{"triton_poi_fused_add_gelu_sin_0": ["add_1", "mul_2", "mul", "sin", "add", "erf", "mul_1"], "triton_poi_fused_add_mul_tanh_1": ["add_2", "tanh", "mul_3"], "extern_kernels.mm": ["mm"]}
