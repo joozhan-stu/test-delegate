@@ -1,0 +1,6 @@
+# Validated package versions from the Python 3.11 `py311_pt29` environment
+# used to generate and verify this example.
+torch==2.8.0a0+gitba56102
+triton==3.4.0
+tilelang==0.1.8
+tvm_ffi==0.1.9
