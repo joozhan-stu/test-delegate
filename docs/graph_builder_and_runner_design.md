@@ -332,25 +332,6 @@ flowchart LR
 - `model_handle`、`ge::Graph` 等对象统一通过出参返回，避免将“状态”和“结果”混在同一个返回值中。
 - `Status::OK()` 表示成功；失败时必须包含明确错误原因，如 handle 无效、EPAIR 不匹配、切图后存在 CPU segment、GE/ACL 调用失败等。
 
-### deployable handle 的按需恢复运行态
-
-- `LoadEpair(deployable, &handle)` 只做轻量注册：读取 `manifest`、建立 `handle -> archive` 绑定、校验 deployable EPAIR 存在。
-- 这一步不强制立即加载 `runner.so`、不强制立即执行 `aclmdlLoadFromMem()`，因此代价接近“打开模型元信息”。
-- 当用户首次调用 `Run(handle, ...)` 时，session 才会真正执行运行态恢复：
-- 读取 `runner.so` 和 `npu/*.om`
-- 校验 `npu/weights/` 与模型描述一致
-- 调用 `aclmdlLoadFromMem()` 建立 ACL/GE 运行句柄
-- 将恢复后的句柄缓存到该 `model_handle` 对应的 slot 中
-- 后续再次 `Run(handle, ...)` 时，直接复用已恢复的运行态，不再重复加载。
-- 这样做的目的，是把“注册模型”和“真正占用设备/进程资源”解耦：用户可以先注册多个 deployable 模型，只有被真正执行的模型才支付加载成本。
-
-### CompileOptions 覆盖策略
-
-- 公共、高频选项保留为强类型字段，如 `mode`、`soc_version`、`precision_mode`。
-- backend 私有或未来可变参数统一放入 `extra_options`，类型为 `std::unordered_map<std::string, std::string>`。
-- 当输入是 `deployable.epair` 且其内部仍保留 annotated EPAIR 时，允许再次调用 `Compile()` 重新编译；此时用户可通过 `extra_options` 覆盖上一次 AOT 的编译参数。
-- 若未来某类 deployable 包不再携带 annotated EPAIR，则 `Compile()` 必须报错，不做隐式回退。
-
 ### 应用场景
 
 #### 场景 A：JIT 在线编译并执行
